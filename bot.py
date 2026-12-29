@@ -1,4 +1,5 @@
 import json
+import re
 import time
 import requests
 
@@ -7,6 +8,12 @@ BOT_TOKEN = "9076590423:AAEm6wC4r9jnZeMsthBMjOQV96wmhT8Z4f8"
 s = chr(47)
 TELEGRAM_API = f"https:{s}{s}api.telegram.org{s}bot{BOT_TOKEN}"
 STEAM_API = f"https:{s}{s}steamcommunity.com{s}market{s}priceoverview{s}"
+
+CURRENCIES = {
+    "RUB": (5, "₽"),
+    "USD": (1, "$"),
+    "KZT": (37, "₸")
+}
 
 CATALOG = {
     "🔫 CS2": {
@@ -46,10 +53,54 @@ for game_items in CATALOG.values():
     for btn_text, item_data in game_items.items():
         ITEMS_LOOKUP[btn_text] = item_data
 
-def get_steam_price(appid, item_name):
+user_currency = {}"
+user_portfolio = {}
+price_cache = {}
+spam_tracker = {}
+
+CACHE_TTL = 120
+MAX_CLICKS_PER_MIN = 3
+
+def get_user_curr(chat_id):
+    return user_currency.get(chat_id, "RUB")
+
+def is_spamming(chat_id, action_key):
+    now = time.time()
+    key = (chat_id, action_key)
+    timestamps = spam_tracker.get(key, [])
+    timestamps = [t for t in timestamps if now - t < 60]
+    if len(timestamps) >= MAX_CLICKS_PER_MIN:
+        spam_tracker[key] = timestamps
+        return True
+    timestamps.append(now)
+    spam_tracker[key] = timestamps
+    return False
+
+def parse_price_number(price_str):
+    if not price_str:
+        return 0.0
+    cleaned = re.sub(r"[^\d.,]", "", price_str).replace(",", ".")
+    if cleaned.count(".") > 1:
+        parts = cleaned.split(".")
+        cleaned = "".join(parts[:-1]) + "." + parts[-1]
+    try:
+        return float(cleaned)
+    except ValueError:
+        return 0.0
+
+def fetch_steam_data(appid, item_name, curr_name):
+    curr_code, _ = CURRENCIES[curr_name]
+    cache_key = (appid, item_name, curr_code)
+    now = time.time()
+
+    if cache_key in price_cache:
+        saved_time, saved_data = price_cache[cache_key]
+        if now - saved_time < CACHE_TTL:
+            return saved_data, True
+
     params = {
         "appid": appid,
-        "currency": 5,
+        "currency": curr_code,
         "market_hash_name": item_name
     }
     headers = {
@@ -61,23 +112,30 @@ def get_steam_price(appid, item_name):
         if response.status_code == 200:
             data = response.json()
             if data.get("success") and "lowest_price" in data:
-                lowest = data["lowest_price"]
-                median = data.get("median_price", "нет данных")
-                volume = data.get("volume", "нет данных")
-                return (
-                    f"📦 Предмет: {item_name}\n"
-                    f"💰 Минимальная цена: {lowest}\n"
-                    f"📊 Средняя цена: {median}\n"
-                    f"📈 Продано за 24ч: {volume} шт."
-                )
-            else:
-                return "❌ Предмет не найден или сейчас нет активных лотов на продаже."
+                price_cache[cache_key] = (now, data)
+                return data, False
+            return {"error": "❌ Предмет не найден или сейчас нет активных лотов на продаже."}, False
         elif response.status_code == 429:
-            return "⏳ Steam временно ограничил запросы. Подождите 3–5 минут."
+            return {"error": "⏳ Steam временно ограничил запросы. Подождите 3–5 минут."}, False
         else:
-            return f"⚠️ Ошибка сервера Steam (код {response.status_code})."
+            return {"error": f"⚠️ Ошибка сервера Steam (код {response.status_code})."}, False
     except Exception as e:
-        return f"⚠️ Ошибка соединения: {e}"
+        return {"error": f"⚠️ Ошибка соединения: {e}"}, False
+
+def format_price_message(appid, item_name, curr_name):
+    data, from_cache = fetch_steam_data(appid, item_name, curr_name)
+    if "error" in data:
+        return data["error"]
+    lowest = data["lowest_price"]
+    median = data.get("median_price", "нет данных")
+    volume = data.get("volume", "нет данных")
+    cache_note = "\n⚡ (данные из кэша, актуальны < 2 мин)" if from_cache else ""
+    return (
+        f"📦 Предмет: {item_name}\n"
+        f"💰 Минимальная цена: {lowest}\n"
+        f"📊 Средняя цена: {median}\n"
+        f"📈 Продано за 24ч: {volume} шт.{cache_note}"
+    )
 
 def send_message(chat_id, text, keyboard=None):
     payload = {
@@ -91,10 +149,12 @@ def send_message(chat_id, text, keyboard=None):
         })
     requests.post(f"{TELEGRAM_API}{s}sendMessage", data=payload)
 
-def main_menu_keyboard():
+def main_menu_keyboard(chat_id):
+    curr = get_user_curr(chat_id)
     return [
         [{"text": "🔫 CS2"}, {"text": "⚔️ Dota 2"}, {"text": "🎩 Team Fortress 2"}],
-        [{"text": "ℹ️ Как искать любой предмет"}]
+        [{"text": "⭐ Мой портфель"}, {"text": f"💱 Валюта: {curr}"}],
+        [{"text": "ℹ️ Помощь и команды"}]
     ]
 
 def game_items_keyboard(game_name):
@@ -108,8 +168,14 @@ def game_items_keyboard(game_name):
     buttons.append([{"text": "🔙 Назад к играм"}])
     return buttons
 
+def currency_keyboard():
+    return [
+        [{"text": "🇷🇺 RUB (Рубли)"}, {"text": "🇺🇸 USD (Доллары)"}, {"text": "🇰🇿 KZT (Тенге)"}],
+        [{"text": "🔙 Назад к играм"}]
+    ]
+
 last_update_id = 0
-print("✅ Бот с расширенным каталогом запущен...")
+print("✅ Бот (Портфель + Валюты + Анти-спам кэш) запущен...")
 
 while True:
     try:
@@ -129,43 +195,43 @@ while True:
                 if not text or not chat_id:
                     continue
 
+                curr = get_user_curr(chat_id)
+
                 if text == "/start" or text == "🔙 Назад к играм":
                     send_message(
                         chat_id,
-                        "🎮 Выберите игру из меню ниже, чтобы посмотреть цены популярных предметов:",
-                        keyboard=main_menu_keyboard()
+                        "🎮 Главное меню. Выберите игру, откройте свой портфель или смените валюту:",
+                        keyboard=main_menu_keyboard(chat_id)
                     )
 
                 elif text in CATALOG:
                     send_message(
                         chat_id,
-                        f"Выберите предмет из раздела {text}:",
+                        f"Выберите предмет из раздела {text} (валюта: {curr}):",
                         keyboard=game_items_keyboard(text)
                     )
 
                 elif text in ITEMS_LOOKUP:
+                    if is_spamming(chat_id, text):
+                        send_message(chat_id, "🛑 Слишком частые запросы! Вы уже проверяли этот предмет 3 раза за минуту. Подождите 60 секунд.")
+                        continue
                     appid, market_name = ITEMS_LOOKUP[text]
-                    send_message(chat_id, f"🔍 Загружаю цену для «{market_name}»...")
-                    price_info = get_steam_price(appid, market_name)
-                    send_message(chat_id, price_info)
+                    send_message(chat_id, f"🔍 Загружаю цену для «{market_name}» ({curr})...")
+                    msg = format_price_message(appid, market_name, curr)
+                    send_message(chat_id, msg)
 
-                elif text == "ℹ️ Как искать любой предмет":
-                    help_text = (
-                        "Чтобы узнать цену любого предмета CS2, напишите команду /price и его точное название на английском:\n\n"
-                        "Пример:\n"
-                        "/price AK-47 | Slate (Factory New)"
+                elif text.startswith("💱 Валюта:"):
+                    send_message(
+                        chat_id,
+                        "💱 Выберите валюту для отображения цен:",
+                        keyboard=currency_keyboard()
                     )
-                    send_message(chat_id, help_text, keyboard=main_menu_keyboard())
 
-                elif text.startswith("/price"):
-                    item_name = text[6:].strip()
-                    if not item_name:
-                        send_message(chat_id, "Укажите название предмета! Например:\n/price Kilowatt Case")
-                    else:
-                        send_message(chat_id, f"🔍 Ищу цену для «{item_name}»...")
-                        price_info = get_steam_price(730, item_name)
-                        send_message(chat_id, price_info)
+                elif text == "🇷🇺 RUB (Рубли)":
+                    user_currency[chat_id] = "RUB"
+                    send_message(chat_id, "✅ Валюта переключена на Российские рубли (RUB).", keyboard=main_menu_keyboard(chat_id))
 
-    except Exception as e:
-        print("Ошибка в работе:", e)
-        time.sleep(3)
+                elif text == "🇺🇸 USD (Доллары)":
+                    user_currency[chat_id] = "USD"
+                    send_message(chat_id, "✅ Валюта переключена на Доллары США (USD).", keyboard=main_menu_keyboard(chat_id))
+
