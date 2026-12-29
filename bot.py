@@ -5,16 +5,19 @@ import requests
 
 BOT_TOKEN = "9076590423:AAEm6wC4r9jnZeMsthBMjOQV96wmhT8Z4f8"
 
+# Безопасная сборка ссылок
 s = chr(47)
 TELEGRAM_API = f"https:{s}{s}api.telegram.org{s}bot{BOT_TOKEN}"
 STEAM_API = f"https:{s}{s}steamcommunity.com{s}market{s}priceoverview{s}"
 
+# Настройки валют Steam API: название -> (код_валюты, символ)
 CURRENCIES = {
     "RUB": (5, "₽"),
     "USD": (1, "$"),
     "KZT": (37, "₸")
 }
 
+# База популярных предметов (в CS2 все скины в качестве Factory New)
 CATALOG = {
     "🔫 CS2": {
         "📦 Kilowatt Case": (730, "Kilowatt Case"),
@@ -53,7 +56,8 @@ for game_items in CATALOG.values():
     for btn_text, item_data in game_items.items():
         ITEMS_LOOKUP[btn_text] = item_data
 
-user_currency = {}"
+# Хранилища в оперативной памяти
+user_currency = {}
 user_portfolio = {}
 price_cache = {}
 spam_tracker = {}
@@ -235,3 +239,18 @@ while True:
                     user_currency[chat_id] = "USD"
                     send_message(chat_id, "✅ Валюта переключена на Доллары США (USD).", keyboard=main_menu_keyboard(chat_id))
 
+                elif text == "🇰🇿 KZT (Тенге)":
+                    user_currency[chat_id] = "KZT"
+                    send_message(chat_id, "✅ Валюта переключена на Казахстанский тенге (KZT).", keyboard=main_menu_keyboard(chat_id))
+
+                elif text == "⭐ Мой портфель":
+                    if is_spamming(chat_id, "portfolio"):
+                        send_message(chat_id, "🛑 Вы проверяли портфель уже 3 раза за минуту. Подождите немного.")
+                        continue
+                    items = user_portfolio.get(chat_id, [])
+                    if not items:
+                        empty_msg = (
+                            "⭐ Ваш портфель пока пуст.\n\n"
+                            "Чтобы добавить предмет (до 10 шт.), отправьте команду:\n"
+                            "/add Kilowatt Case\n"
+                            "или для другой игры:\n"
