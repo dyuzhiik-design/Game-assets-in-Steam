@@ -12,9 +12,12 @@ CATALOG = {
     "🔫 CS2": {
         "📦 Kilowatt Case": (730, "Kilowatt Case"),
         "📦 Revolution Case": (730, "Revolution Case"),
-        "🔫 AK-47 | Redline (FT)": (730, "AK-47 | Redline (Field-Tested)"),
-        "🔫 AWP | Asiimov (FT)": (730, "AWP | Asiimov (Field-Tested)"),
-        "🎫 Armory Pass": (730, "Armory Pass"),
+        "📦 Dreams & Nightmares Case": (730, "Dreams & Nightmares Case"),
+        "🔫 AK-47 | Asiimov (FN)": (730, "AK-47 | Asiimov (Factory New)"),
+        "🔫 AK-47 | Slate (FN)": (730, "AK-47 | Slate (Factory New)"),
+        "🔫 AWP | Wildfire (FN)": (730, "AWP | Wildfire (Factory New)"),
+        "🔫 M4A1-S | Printstream (FN)": (730, "M4A1-S | Printstream (Factory New)"),
+        "🔫 Desert Eagle | Blaze (FN)": (730, "Desert Eagle | Blaze (Factory New)"),
     },
     "⚔️ Dota 2": {
         "🔥 Manifold Paradox (PA)": (570, "Manifold Paradox"),
@@ -22,6 +25,9 @@ CATALOG = {
         "🗡️ Bladeform Legacy (Jugg)": (570, "Bladeform Legacy"),
         "❄️ Frost Avalanche (CM)": (570, "Frost Avalanche"),
         "🐉 Dragonclaw Hook": (570, "Dragonclaw Hook"),
+        "⚡ Tempest Helm of the Thundergod": (570, "Tempest Helm of the Thundergod"),
+        "🪽 Feast of Abscession (Pudge)": (570, "Feast of Abscession"),
+        "💎 Inscribed Blades of Voth Domosh": (570, "Inscribed Blades of Voth Domosh"),
     },
     "🎩 Team Fortress 2": {
         "🔑 Mann Co. Supply Crate Key": (440, "Mann Co. Supply Crate Key"),
@@ -29,6 +35,9 @@ CATALOG = {
         "🎧 Earbuds": (440, "Earbuds"),
         "🎩 Towering Pillar of Hats": (440, "Towering Pillar of Hats"),
         "🔫 Australium Scattergun": (440, "Strange Australium Scattergun"),
+        "🔫 Australium Rocket Launcher": (440, "Strange Australium Rocket Launcher"),
+        "🔪 Australium Knife": (440, "Strange Australium Knife"),
+        "🏷️ Name Tag": (440, "Name Tag"),
     }
 }
 
@@ -37,11 +46,10 @@ for game_items in CATALOG.values():
     for btn_text, item_data in game_items.items():
         ITEMS_LOOKUP[btn_text] = item_data
 
-
 def get_steam_price(appid, item_name):
     params = {
         "appid": appid,
-        "currency": 5,  # 5 — российские рубли (RUB)
+        "currency": 5,
         "market_hash_name": item_name
     }
     headers = {
@@ -63,14 +71,13 @@ def get_steam_price(appid, item_name):
                     f"📈 Продано за 24ч: {volume} шт."
                 )
             else:
-                return "❌ Предмет не найден или сейчас нет лотов на продаже."
+                return "❌ Предмет не найден или сейчас нет активных лотов на продаже."
         elif response.status_code == 429:
             return "⏳ Steam временно ограничил запросы. Подождите 3–5 минут."
         else:
             return f"⚠️ Ошибка сервера Steam (код {response.status_code})."
     except Exception as e:
         return f"⚠️ Ошибка соединения: {e}"
-
 
 def send_message(chat_id, text, keyboard=None):
     payload = {
@@ -84,22 +91,25 @@ def send_message(chat_id, text, keyboard=None):
         })
     requests.post(f"{TELEGRAM_API}{s}sendMessage", data=payload)
 
-
 def main_menu_keyboard():
     return [
         [{"text": "🔫 CS2"}, {"text": "⚔️ Dota 2"}, {"text": "🎩 Team Fortress 2"}],
         [{"text": "ℹ️ Как искать любой предмет"}]
     ]
 
-
 def game_items_keyboard(game_name):
-    buttons = [[{"text": item_btn}] for item_btn in CATALOG[game_name].keys()]
+    item_names = list(CATALOG[game_name].keys())
+    buttons = []
+    for i in range(0, len(item_names), 2):
+        row = [{"text": item_names[i]}]
+        if i + 1 < len(item_names):
+            row.append({"text": item_names[i + 1]})
+        buttons.append(row)
     buttons.append([{"text": "🔙 Назад к играм"}])
     return buttons
 
-
 last_update_id = 0
-print("✅ Бот с меню по играм запущен...")
+print("✅ Бот с расширенным каталогом запущен...")
 
 while True:
     try:
@@ -119,7 +129,6 @@ while True:
                 if not text or not chat_id:
                     continue
 
-                # 1. Старт или возврат в главное меню
                 if text == "/start" or text == "🔙 Назад к играм":
                     send_message(
                         chat_id,
@@ -127,31 +136,27 @@ while True:
                         keyboard=main_menu_keyboard()
                     )
 
-                # 2. Выбор одной из игр
                 elif text in CATALOG:
                     send_message(
                         chat_id,
-                        f"Выберите популярный предмет из раздела **{text}**:",
+                        f"Выберите предмет из раздела {text}:",
                         keyboard=game_items_keyboard(text)
                     )
 
-                # 3. Нажатие на кнопку конкретного предмета
                 elif text in ITEMS_LOOKUP:
                     appid, market_name = ITEMS_LOOKUP[text]
                     send_message(chat_id, f"🔍 Загружаю цену для «{market_name}»...")
                     price_info = get_steam_price(appid, market_name)
                     send_message(chat_id, price_info)
 
-                # 4. Справка по ручному поиску
                 elif text == "ℹ️ Как искать любой предмет":
                     help_text = (
                         "Чтобы узнать цену любого предмета CS2, напишите команду /price и его точное название на английском:\n\n"
                         "Пример:\n"
-                        "/price AK-47 | Slate (Field-Tested)"
+                        "/price AK-47 | Slate (Factory New)"
                     )
                     send_message(chat_id, help_text, keyboard=main_menu_keyboard())
 
-                # 5. Ручной поиск через /price (по умолчанию для CS2)
                 elif text.startswith("/price"):
                     item_name = text[6:].strip()
                     if not item_name:
